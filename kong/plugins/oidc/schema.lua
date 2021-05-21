@@ -13,6 +13,7 @@ return {
     scope = { type = "string", required = true, default = "openid" },
     response_type = { type = "string", required = true, default = "code" },
     ssl_verify = { type = "string", required = true, default = "no" },
+    use_jwks = { type = "string", required = true, default = "no" },
     token_endpoint_auth_method = { type = "string", required = true, default = "client_secret_post" },
     session_secret = { type = "string", required = false },
     recovery_page_path = { type = "string" },
@@ -24,11 +25,17 @@ return {
     userinfo_header_name = { type = "string", required = false, default = "X-USERINFO" },
     id_token_header_name = { type = "string", required = false, default = "X-ID-Token" },
     access_token_header_name = { type = "string", required = false, default = "X-Access-Token" },
-    access_token_header_as_bearer = { type = "string", required = false, default = "no" },
+    access_token_as_bearer = { type = "string", required = false, default = "no" },
     disable_userinfo_header = { type = "string", required = false, default = "no" },
     disable_id_token_header = { type = "string", required = false, default = "no" },
     disable_access_token_header = { type = "string", required = false, default = "no" },
     revoke_tokens_on_logout = { type = "string", required = false, default = "no" },
-    groups_claim = { type = "string", required = false, default = "groups" }
+    groups_claim = { type = "string", required = false, default = "groups" },
+    skip_already_auth_requests = { type = "string", required = false, default = "no" },
+    bearer_jwt_auth_enable = { type = "string", required = false, default = "no" },
+    bearer_jwt_auth_allowed_auds = { type = "array", required = false },
+    bearer_jwt_auth_signing_algs = { type = "array", required = true, default = { "RS256" } },
+    header_names = { type = "array", required = true, default = {} },
+    header_claims = { type = "array", required = true, default = {} },
   }
 }

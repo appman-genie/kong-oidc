@@ -54,6 +54,7 @@ function handle(oidcConfig)
     if response then
       utils.setCredentials(response)
       utils.injectGroups(response, oidcConfig.groups_claim)
+      utils.injectUserId(response)
       utils.injectHeaders(oidcConfig.header_names, oidcConfig.header_claims, { response })
       if not oidcConfig.disable_userinfo_header then
         utils.injectUser(response, oidcConfig.userinfo_header_name)
@@ -77,6 +78,8 @@ function handle(oidcConfig)
       if (not oidcConfig.disable_userinfo_header
           and response.user) then
         utils.injectUser(response.user, oidcConfig.userinfo_header_name)
+        utils.injectGroups(response.user, oidcConfig.groups_claim)
+        utils.injectUserId(response.user)
       end
       if (not oidcConfig.disable_access_token_header
           and response.access_token) then

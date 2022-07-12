@@ -159,6 +159,10 @@ function M.injectGroups(user, claim)
   end
 end
 
+
+function M.injectUserId(user)
+  ngx.req.set_header("X-Resource-Owner", user.sub)
+end
 function M.injectHeaders(header_names, header_claims, sources)
   if #header_names ~= #header_claims then
     kong.log.err('Different number of elements provided in header_names and header_claims. Headers will not be added.')

@@ -9,6 +9,8 @@ function MockableCase:setUp()
     DEBUG = "debug",
     ERR = "error",
     HTTP_UNAUTHORIZED = 401,
+    HTTP_FORBIDDEN = 403,
+    HTTP_INTERNAL_SERVER_ERROR = 500,
     ctx = {},
     header = {},
     var = {request_uri = "/"},
@@ -43,6 +45,11 @@ function MockableCase:setUp()
         clear_header = function(...) end,
         set_header = function(...) end
       }
+    },
+    response = {
+      error = function(status)
+        ngx.status = status
+      end
     },
     log = {
       err = function(...) end

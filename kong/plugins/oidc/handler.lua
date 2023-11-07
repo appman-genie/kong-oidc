@@ -88,6 +88,34 @@ function handle(oidcConfig)
   end
 end
 
+function delete_session(session, sid)
+  local session_id = session.storage:key(sid)
+  local cookie_id = session.storage:get(session_id)
+
+  if cookie_id then
+    session.storage:delete(cookie_id)
+    ngx.log(ngx.DEBUG, "delete_session: " .. cookie_id)
+  end
+
+  if session.storage:get(session_id) then
+    session.storage:delete(session_id)
+    ngx.log(ngx.DEBUG, "delete_session_mapping: " .. session_id)
+  end
+end
+
+function create_session_mapping(session)
+  local key = session.storage:key(session.data.id_token.sid)
+  local value = session.storage:key(session.encoder.encode(session.id))
+  session.storage:set(key, value)
+
+  ngx.log(ngx.DEBUG, "create_session_mapping key: " .. key)
+  ngx.log(ngx.DEBUG, "create_session_mapping value: " .. value)
+end
+
+function string:startswith(start)
+  return self:sub(1, #start) == start
+end
+
 function make_oidc(oidcConfig)
   ngx.log(ngx.DEBUG, "OidcHandler calling authenticate, requested path: " .. ngx.var.request_uri)
   local unauth_action = oidcConfig.unauth_action
@@ -95,10 +123,39 @@ function make_oidc(oidcConfig)
     -- constant for resty.oidc library
     unauth_action = "deny"
   end
-  local res, err = require("resty.openidc").authenticate(oidcConfig, ngx.var.request_uri, unauth_action)
 
-  if err then
-    if err == 'unauthorized request' then
+  local current_path = kong.request.get_raw_path()
+  local session, presented = require "resty.session".start()
+
+  session.storage:connect()
+  session.storage:set_keepalive()
+
+  ngx.log(ngx.DEBUG, "current_path: " .. current_path)
+
+  if current_path == "/back-channel-logout" then
+    local body = kong.request.get_body()
+
+    local jwt = require "resty.jwt":load_jwt(body.logout_token)
+
+    ngx.log(ngx.DEBUG, "logout-token: " .. jwt.payload.sid)
+
+    delete_session(session, jwt.payload.sid)
+
+    return kong.response.exit(200, "Success")
+  end
+
+  if current_path == "/logout" then
+    if session.data.id_token then
+      delete_session(session, session.data.id_token.sid)
+    end
+  end
+
+  local res, oidc_err = require("resty.openidc").authenticate(oidcConfig, ngx.var.request_uri, unauth_action, session)
+
+  create_session_mapping(session)
+
+  if oidc_err then
+    if oidc_err == 'unauthorized request' then
       return kong.response.error(ngx.HTTP_UNAUTHORIZED)
     else
       if oidcConfig.recovery_page_path then
@@ -108,6 +165,7 @@ function make_oidc(oidcConfig)
       return kong.response.error(ngx.HTTP_INTERNAL_SERVER_ERROR)
     end
   end
+
   return res
 end
 

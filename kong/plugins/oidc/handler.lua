@@ -88,32 +88,17 @@ function handle(oidcConfig)
   end
 end
 
-function delete_session(session, sid)
-  local session_id = session.storage:key(sid)
-  local cookie_id = session.storage:get(session_id)
-
-  if cookie_id then
-    session.storage:delete(cookie_id)
-    ngx.log(ngx.DEBUG, "delete_session: " .. cookie_id)
-  end
-
-  if session.storage:get(session_id) then
-    session.storage:delete(session_id)
-    ngx.log(ngx.DEBUG, "delete_session_mapping: " .. session_id)
+function delete_session_mapping(session, sid)
+  if session.storage:open(sid) then
+    session.storage:destroy(sid)
+    ngx.log(ngx.DEBUG, "delete_session_mapping: " .. sid)
   end
 end
 
-function create_session_mapping(session)
-  local key = session.storage:key(session.data.id_token.sid)
-  local value = session.storage:key(session.encoder.encode(session.id))
-  session.storage:set(key, value)
+function set_session_mapping(session, sid, status)
+  session.storage:save(sid, 0, status)
 
-  ngx.log(ngx.DEBUG, "create_session_mapping key: " .. key)
-  ngx.log(ngx.DEBUG, "create_session_mapping value: " .. value)
-end
-
-function string:startswith(start)
-  return self:sub(1, #start) == start
+  ngx.log(ngx.DEBUG, "set_session_mapping sid: " .. sid)
 end
 
 function make_oidc(oidcConfig)
@@ -125,10 +110,7 @@ function make_oidc(oidcConfig)
   end
 
   local current_path = kong.request.get_raw_path()
-  local session, presented = require "resty.session".start()
-
-  session.storage:connect()
-  session.storage:set_keepalive()
+  local session = require "resty.session".start()
 
   ngx.log(ngx.DEBUG, "current_path: " .. current_path)
 
@@ -139,20 +121,29 @@ function make_oidc(oidcConfig)
 
     ngx.log(ngx.DEBUG, "logout-token: " .. jwt.payload.sid)
 
-    delete_session(session, jwt.payload.sid)
+    set_session_mapping(session, jwt.payload.sid, "logged_out")
 
     return kong.response.exit(200, "Success")
   end
 
   if current_path == "/logout" then
     if session.data.id_token then
-      delete_session(session, session.data.id_token.sid)
+      delete_session_mapping(session, session.data.id_token.sid)
     end
   end
 
   local res, oidc_err = require("resty.openidc").authenticate(oidcConfig, ngx.var.request_uri, unauth_action, session)
 
-  create_session_mapping(session)
+  if session.data.id_token then
+    local sid = session.data.id_token.sid
+    local status = session.storage:open(sid)
+
+    if status == "logged_out" then
+      return ngx.redirect("/logout")
+    end
+
+    set_session_mapping(session, sid, "logged_in")
+  end
 
   if oidc_err then
     if oidc_err == 'unauthorized request' then

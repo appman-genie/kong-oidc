@@ -46,6 +46,7 @@ end
 
 function M.get_options(config, ngx)
   return {
+    access_token_expires_leeway = config.refresh_access_token_before_expires,
     client_id = config.client_id,
     client_secret = config.client_secret,
     discovery = config.discovery,

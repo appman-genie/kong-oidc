@@ -16,6 +16,13 @@ return {
         type = "record",
         fields = {
           {
+            refresh_access_token_before_expires = {
+              type = "number",
+              required = false,
+              default = 0
+            }
+          },          
+          {
             client_id = {
               type = "string",
               required = true

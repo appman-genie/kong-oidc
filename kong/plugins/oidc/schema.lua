@@ -16,12 +16,24 @@ return {
         type = "record",
         fields = {
           {
+            authorization_params = {
+              type = "map",
+              keys = {
+                type = "string"
+              },
+              values = {
+                type = "string"
+              },
+              required = false
+            }
+          },
+          {
             refresh_access_token_before_expires = {
               type = "number",
               required = false,
               default = 0
             }
-          },          
+          },
           {
             client_id = {
               type = "string",

@@ -128,7 +128,9 @@ function make_oidc(oidcConfig)
 
   if current_path == "/logout" then
     if session.data.id_token then
-      delete_session_mapping(session, session.data.id_token.sid)
+      if session.data.id_token.sid then
+        delete_session_mapping(session, session.data.id_token.sid)
+      end
     end
   end
 
@@ -142,14 +144,16 @@ function make_oidc(oidcConfig)
       return ngx.redirect("/logout")
     end
 
-    if session.data.authenticated then
-      ngx.log(ngx.DEBUG, "set-session-mapping: " .. sid)
+    if sid then
+      if session.data.authenticated then
+        ngx.log(ngx.DEBUG, "set-session-mapping: " .. sid)
 
-      set_session_mapping(session, sid, "logged_in")
-    else
-      ngx.log(ngx.DEBUG, "delete-session-mapping: " .. sid)
+        set_session_mapping(session, sid, "logged_in")
+      else
+        ngx.log(ngx.DEBUG, "delete-session-mapping: " .. sid)
 
-      delete_session_mapping(session, sid)
+        delete_session_mapping(session, sid)
+      end
     end
   end
 

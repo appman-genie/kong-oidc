@@ -1,5 +1,6 @@
 local cjson = require("cjson")
 local constants = require "kong.constants"
+local session = require("kong.plugins.oidc.session")
 
 local M = {}
 
@@ -85,7 +86,12 @@ function M.get_options(config, ngx)
     bearer_jwt_auth_allowed_auds = config.bearer_jwt_auth_allowed_auds,
     bearer_jwt_auth_signing_algs = config.bearer_jwt_auth_signing_algs,
     header_names = config.header_names or {},
-    header_claims = config.header_claims or {}
+    header_claims = config.header_claims or {},
+    -- KA patch (1.3.0-10): per-instance session isolation (consumed by handler.lua build_session_opts)
+    session_name = config.session_name,
+    session_secret_raw = session.decode_secret(config),
+    session_cookie_samesite = config.session_cookie_samesite,
+    session_memcache_prefix = config.session_memcache_prefix
   }
 end
 

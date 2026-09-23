@@ -146,6 +146,27 @@ return {
             }
           },
           {
+            -- KA patch (1.3.0-10): per-instance session isolation. All optional;
+            -- unset => lua-resty-session defaults from nginx $session_* vars (1.3.0-9 behaviour).
+            session_name = {
+              type = "string",
+              required = false
+            }
+          },
+          {
+            session_cookie_samesite = {
+              type = "string",
+              required = false,
+              one_of = { "Lax", "Strict", "None" }
+            }
+          },
+          {
+            session_memcache_prefix = {
+              type = "string",
+              required = false
+            }
+          },
+          {
             recovery_page_path = {
               type = "string"
             }

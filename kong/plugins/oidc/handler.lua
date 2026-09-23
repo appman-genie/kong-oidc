@@ -101,6 +101,36 @@ function set_session_mapping(session, sid, status)
   ngx.log(ngx.DEBUG, "set_session_mapping sid: " .. sid)
 end
 
+-- KA patch (1.3.0-10): per-instance session isolation.
+-- lua-resty-session 3.10 memoizes its defaults (name/secret/cookie/storage) once per worker
+-- from nginx $session_* vars, so per-plugin values MUST be passed as start(opts).
+-- Only keys that are configured are set; each unset key falls back per-field to the
+-- memoized defaults (session.new: opts.name/opts.secret/cookie.samesite; memcache storage
+-- resolves host/port/pool/... per-field via `config.X or defaults.X`).
+-- Returns nil when nothing is configured so start(nil) is byte-for-byte the 1.3.0-9 path.
+local function build_session_opts(oidcConfig)
+  local opts = {}
+
+  if oidcConfig.session_name then
+    opts.name = oidcConfig.session_name
+  end
+  if oidcConfig.session_secret_raw then
+    opts.secret = oidcConfig.session_secret_raw
+  end
+  if oidcConfig.session_cookie_samesite then
+    opts.cookie = { samesite = oidcConfig.session_cookie_samesite }
+  end
+  if oidcConfig.session_memcache_prefix then
+    -- partial table on purpose: memcache storage falls back per-field to $session_memcache_* defaults
+    opts.memcache = { prefix = oidcConfig.session_memcache_prefix }
+  end
+
+  if next(opts) == nil then
+    return nil
+  end
+  return opts
+end
+
 function make_oidc(oidcConfig)
   ngx.log(ngx.DEBUG, "OidcHandler calling authenticate, requested path: " .. ngx.var.request_uri)
   local unauth_action = oidcConfig.unauth_action
@@ -110,7 +140,8 @@ function make_oidc(oidcConfig)
   end
 
   local current_path = kong.request.get_raw_path()
-  local session = require "resty.session".start()
+  local logout_path = oidcConfig.logout_path or "/logout"
+  local session = require "resty.session".start(build_session_opts(oidcConfig))
 
   ngx.log(ngx.DEBUG, "current_path: " .. current_path)
 
@@ -126,7 +157,7 @@ function make_oidc(oidcConfig)
     return kong.response.exit(200, "Success")
   end
 
-  if current_path == "/logout" then
+  if current_path == logout_path then
     if session.data.id_token then
       if session.data.id_token.sid then
         delete_session_mapping(session, session.data.id_token.sid)
@@ -141,7 +172,7 @@ function make_oidc(oidcConfig)
     local status = session.storage:open(sid)
 
     if status == "logged_out" then
-      return ngx.redirect("/logout")
+      return ngx.redirect(logout_path)
     end
 
     if sid then

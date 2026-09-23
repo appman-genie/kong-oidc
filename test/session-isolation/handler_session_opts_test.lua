@@ -1,6 +1,8 @@
+-- module path: รันได้ทั้งจาก repo root และจาก test/session-isolation
+local REPO_ROOT = os.getenv("REPO_ROOT") or (arg and arg[0] and arg[0]:match("^(.*)/test/session%-isolation/") or "../..")
+package.path = REPO_ROOT .. "/?.lua;" .. package.path
 -- Unit tests for kong-oidc 1.3.0-10 KA patch. Run with: luajit handler_session_opts_test.lua
 -- Stubs ngx/kong/resty.* so the plugin modules load outside OpenResty.
-package.path = "/src/?.lua;" .. package.path
 
 local calls = {}
 local function reset() calls = { start = {}, redirect = {}, destroy = {}, save = {}, exit = {} } end

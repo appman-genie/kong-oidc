@@ -17,7 +17,7 @@ function MockableCase:setUp()
     req = {
       get_uri_args = function(...) end,
       set_header = function(...) end,
-      get_headers = function(...) end
+      get_headers = function(...) return {} end
     },
     log = function(...)
       self.logs[#self.logs+1] = table.concat({...}, " ")
@@ -38,7 +38,9 @@ function MockableCase:setUp()
       authenticate = function(consumer, credential)
         ngx.ctx.authenticated_consumer = consumer
         ngx.ctx.authenticated_credential = credential
-      end
+      end,
+      get_credential = function() return ngx.ctx.authenticated_credential end,
+      get_consumer = function() return ngx.ctx.authenticated_consumer end
     },
     service = {
       request = {

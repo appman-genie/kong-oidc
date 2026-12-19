@@ -131,6 +131,71 @@ local function set_consumer(consumer, credential)
   end
 end
 
+-- Headers describing the authenticated consumer, also set by the bundled Kong auth plugins
+local CONSUMER_HEADERS = {
+  constants.HEADERS.CONSUMER_ID,
+  constants.HEADERS.CONSUMER_CUSTOM_ID,
+  constants.HEADERS.CONSUMER_USERNAME,
+  constants.HEADERS.CREDENTIAL_IDENTIFIER,
+  constants.HEADERS.ANONYMOUS,
+}
+
+-- Cleared even when renamed or disabled in the config, as upstreams may still read them
+local DEFAULT_IDENTITY_HEADERS = { "X-Userinfo", "X-Access-Token", "X-ID-Token", "X-Resource-Owner", "X-Credential-Username" }
+
+-- Kong proxies header names with underscores, and many upstreams read X_Userinfo as X-Userinfo
+local function normalize_header_name(name)
+  return (string.lower(name):gsub("_", "-"))
+end
+
+local function sets_authorization(oidcConfig)
+  return not oidcConfig.disable_access_token_header
+    and string.lower(oidcConfig.access_token_header_name or "") == "authorization"
+end
+
+-- Remove the identity headers sent by the client, so that upstreams only receive those set by Kong.
+-- will_authenticate: this plugin is about to authenticate the request and needs its Authorization header
+function M.clearIdentityHeaders(oidcConfig, will_authenticate)
+  local identity_headers = {}
+  local function add(name)
+    if name then
+      identity_headers[normalize_header_name(name)] = true
+    end
+  end
+
+  for _, name in ipairs(DEFAULT_IDENTITY_HEADERS) do add(name) end
+  for _, name in ipairs(CONSUMER_HEADERS) do add(name) end
+  for _, name in ipairs(oidcConfig.header_names) do add(name) end
+  add(oidcConfig.userinfo_header_name)
+  add(oidcConfig.id_token_header_name)
+  add(oidcConfig.access_token_header_name)
+
+  local keep = {}
+  if will_authenticate or not sets_authorization(oidcConfig) then
+    keep["authorization"] = true
+  end
+  if kong.client.get_credential() or kong.client.get_consumer() then
+    -- an earlier auth plugin has already replaced the client's values with its own
+    for _, name in ipairs(CONSUMER_HEADERS) do
+      keep[string.lower(name)] = true
+    end
+  end
+
+  -- 0: no limit, otherwise headers after the first 100 would be missed
+  for name in pairs(ngx.req.get_headers(0, true)) do
+    if identity_headers[normalize_header_name(name)] and not keep[string.lower(name)] then
+      kong.service.request.clear_header(name)
+    end
+  end
+end
+
+-- With a session, the client's Authorization header has not been verified
+function M.clearInboundAuthorization(oidcConfig)
+  if sets_authorization(oidcConfig) then
+    kong.service.request.clear_header("Authorization")
+  end
+end
+
 function M.injectAccessToken(accessToken, headerName, bearerToken)
   ngx.log(ngx.DEBUG, "Injecting " .. headerName)
   local token = accessToken

@@ -13,12 +13,18 @@ function OidcHandler:access(config)
   -- partial support for plugin chaining: allow skipping requests, where higher priority
   -- plugin has already set the credentials. The 'config.anomyous' approach to define
   -- "and/or" relationship between auth plugins is not utilized
-  if oidcConfig.skip_already_auth_requests and kong.client.get_credential() then
+  local already_auth = oidcConfig.skip_already_auth_requests and kong.client.get_credential()
+  local should_process = not already_auth and filter.shouldProcessRequest(oidcConfig)
+
+  -- must run before any return below: skipped and filtered requests are proxied too
+  utils.clearIdentityHeaders(oidcConfig, should_process)
+
+  if already_auth then
     ngx.log(ngx.DEBUG, "OidcHandler ignoring already auth request: " .. ngx.var.request_uri)
     return
   end
 
-  if filter.shouldProcessRequest(oidcConfig) then
+  if should_process then
     session.configure(config)
     handle(oidcConfig)
   else
@@ -60,6 +66,7 @@ function handle(oidcConfig)
   if response == nil then
     response = make_oidc(oidcConfig)
     if response then
+      utils.clearInboundAuthorization(oidcConfig)
       if response.user or response.id_token then
         -- is there any scenario where lua-resty-openidc would not provide id_token?
         utils.setCredentials(response.user or response.id_token)

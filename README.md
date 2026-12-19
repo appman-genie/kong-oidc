@@ -186,6 +186,20 @@ X-Access-Token: eyJhbGciOiJSUzI1NiIsInR5cCIgOiAiSldUIiwia2lkIiA6ICJGenFSY0N1Ry13
 X-Id-Token: eyJuYmYiOjAsImF6cCI6ImtvbmciLCJpYXQiOjE1NDg1MTA3NjksImlzcyI6Imh0dHA6XC9cLzE5Mi4xNjguMC45OjgwODBcL2F1dGhcL3JlYWxtc1wvbWFzdGVyIiwiYXVkIjoia29uZyIsIm5vbmNlIjoiZjRkZDQ1NmMwY2U2OGZhZmFiZjRmOGQwN2I0NGFhODYiLCJwcmVmZXJyZWRfdXNlcm5hbWUiOiJhZG1pbiIsImF1dGhfdGltZSI6MTU0ODUxMDY5NywiYWNyIjoiMSIsInNlc3Npb25fc3RhdGUiOiJiNDZmODU2Ny0zODA3LTQ0YmMtYmU1Mi1iMTNiNWQzODI5MTQiLCJleHAiOjE1NDg1MTA4MjksImVtYWlsX3ZlcmlmaWVkIjpmYWxzZSwianRpIjoiMjI1ZDRhNDItM2Y3ZC00Y2I2LTkxMmMtOGNkYzM0Y2JiNTk2Iiwic3ViIjoiYTZhNzhkOTEtNTQ5NC00Y2UzLTk1NTUtODc4YTE4NWNhNGI5IiwidHlwIjoiSUQifQ==
 ```
 
+### Identity headers sent by the client
+
+Identity headers received from the client are removed before the request is proxied, on every path: authenticated requests, requests matching `config.ignore_auth_filters` and requests skipped by `config.skip_already_auth_requests`. Spellings with underscores (`X_Userinfo`) are removed as well. This covers:
+
+- `X-Userinfo`, `X-Access-Token`, `X-ID-Token`, `X-Resource-Owner` and `X-Credential-Username`, also when renamed or disabled in the config
+- the names in `config.userinfo_header_name`, `config.id_token_header_name`, `config.access_token_header_name` and `config.header_names`
+- `X-Consumer-*`, `X-Credential-Identifier` and `X-Anonymous-Consumer`, unless a higher priority auth plugin has already set them
+
+`Authorization` is only removed when `config.access_token_header_name` is `Authorization`. The bearer token that this plugin has just verified is kept; on filtered and skipped requests the header is removed.
+
+Any other header from this list that a higher priority plugin sets (for example `X-Userinfo` from `pre-function`) is removed too, because it can not be told apart from one sent by the client. Set such headers in a plugin with a lower priority than `1000`, for example `request-transformer`.
+
+This only applies to routes where the plugin is enabled.
+
 ### Standard OpenID Connect Scopes and Claims
 
 The OpenID Connect Core 1.0 profile specifies the following standard scopes and claims:

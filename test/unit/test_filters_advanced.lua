@@ -129,4 +129,17 @@ function TestFilter:testTildeAfterPrefix()
   lu.assertTrue(filter.shouldProcessRequest(config) )
 end
 
+function TestFilter:testUnanchoredFilterIsAnchoredAtStart()
+  local unanchored = { filters = { "/health" } }
+
+  ngx.var.uri = "/health"
+  lu.assertFalse(filter.shouldProcessRequest(unanchored))
+
+  ngx.var.uri = "/api/v2/case-keeper/cases;/health"
+  lu.assertTrue(filter.shouldProcessRequest(unanchored))
+
+  ngx.var.uri = "/api/health"
+  lu.assertTrue(filter.shouldProcessRequest(unanchored))
+end
+
 lu.run()

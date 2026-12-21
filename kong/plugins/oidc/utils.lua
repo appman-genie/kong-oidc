@@ -44,6 +44,30 @@ function M.get_redirect_uri(ngx)
   return tackle_slash(drop_query())
 end
 
+local function is_absolute_uri(uri)
+  return uri:find("^%a[%w+.-]*://") ~= nil
+end
+
+-- Returns an absolute redirect_uri.
+-- A configured absolute URI is used as-is (recommended for production).
+-- Otherwise scheme, host and port come from the Kong PDK, which honours
+-- X-Forwarded-Proto/Host/Port only when the request comes from `trusted_ips`.
+-- Handing a relative path to lua-resty-openidc instead would let it take the
+-- host from a client-supplied X-Forwarded-Host or Forwarded header.
+function M.get_absolute_redirect_uri(configured, ngx)
+  if configured and is_absolute_uri(configured) then
+    return configured
+  end
+  local path = configured or M.get_redirect_uri(ngx)
+  local scheme = kong.request.get_forwarded_scheme()
+  local authority = kong.request.get_forwarded_host()
+  local port = tonumber(kong.request.get_forwarded_port())
+  if port and not ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)) then
+    authority = authority .. ":" .. port
+  end
+  return scheme .. "://" .. authority .. path
+end
+
 function M.get_options(config, ngx)
   return {
     client_id = config.client_id,
@@ -55,9 +79,10 @@ function M.get_options(config, ngx)
     timeout = config.timeout,
     bearer_only = config.bearer_only,
     realm = config.realm,
-    redirect_uri = config.redirect_uri or M.get_redirect_uri(ngx),
+    redirect_uri = M.get_absolute_redirect_uri(config.redirect_uri, ngx),
     scope = config.scope,
     validate_scope = config.validate_scope,
+    validate_audience = config.validate_audience == "yes",
     response_type = config.response_type,
     ssl_verify = config.ssl_verify,
     use_jwks = config.use_jwks,

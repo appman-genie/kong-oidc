@@ -25,7 +25,43 @@ function TestUtils:testRedirectUriPath()
   lu.assertEquals(utils.get_redirect_uri(ngx), "/long/path/")
 end
 
+local function mockKongRequest(scheme, host, port)
+  _G.kong = {
+    request = {
+      get_forwarded_scheme = function() return scheme end,
+      get_forwarded_host = function() return host end,
+      get_forwarded_port = function() return port end
+    }
+  }
+end
+
+local function mockNgx(request_uri)
+  return {
+    var = {request_uri = request_uri},
+    req = {get_uri_args = function() return nil end}
+  }
+end
+
+function TestUtils:tearDown()
+  _G.kong = nil
+end
+
+function TestUtils:testAbsoluteRedirectUriUsesConfiguredAbsoluteUri()
+  mockKongRequest("http", "attacker.example", 80)
+  lu.assertEquals(utils.get_absolute_redirect_uri("https://app.example/cb", mockNgx("/path")), "https://app.example/cb")
+end
+
+function TestUtils:testAbsoluteRedirectUriFromKongRequest()
+  mockKongRequest("https", "app.example", 443)
+  lu.assertEquals(utils.get_absolute_redirect_uri(nil, mockNgx("/path?x=1")), "https://app.example/path/")
+  lu.assertEquals(utils.get_absolute_redirect_uri("/cb", mockNgx("/path")), "https://app.example/cb")
+
+  mockKongRequest("http", "app.example", 8000)
+  lu.assertEquals(utils.get_absolute_redirect_uri("/cb", mockNgx("/path")), "http://app.example:8000/cb")
+end
+
 function TestUtils:testOptions()
+  mockKongRequest("http", "1.2.3.4", 80)
   local opts = utils.get_options({
     client_id = 1,
     client_secret = 2,
@@ -56,7 +92,8 @@ function TestUtils:testOptions()
   lu.assertEquals(opts.ssl_verify, "no")
   lu.assertEquals(opts.token_endpoint_auth_method, "client_secret_post")
   lu.assertEquals(opts.introspection_endpoint_auth_method, "client_secret_basic")
-  lu.assertEquals(opts.redirect_uri, "/path/")
+  lu.assertEquals(opts.redirect_uri, "http://1.2.3.4/path/")
+  lu.assertEquals(opts.validate_audience, false)
   lu.assertEquals(opts.logout_path, "/logout")
   lu.assertEquals(opts.redirect_after_logout_uri, "/login")
   lu.assertEquals(opts.userinfo_header_name, "X-UI")

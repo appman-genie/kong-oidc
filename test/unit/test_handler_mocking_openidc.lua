@@ -246,6 +246,66 @@ function TestHandler:test_introspect_bearer_token_and_empty_scope_nok()
   lu.assertEquals(ngx.status, ngx.HTTP_FORBIDDEN)
 end
 
+function TestHandler:test_introspect_audience_mismatch_rejected()
+  self.module_resty.openidc.introspect = function(opts)
+    return {sub = "sub", aud = "other-client", azp = "other-client"}, false
+  end
+  ngx.req.get_headers = function() return {Authorization = "Bearer xxx"} end
+
+  self.handler:access({introspection_endpoint = "x", bearer_only = "yes", realm = "kong", client_id = "agentmate", validate_audience = "yes"})
+  lu.assertEquals(ngx.status, ngx.HTTP_UNAUTHORIZED)
+  lu.assertEquals(ngx.header["WWW-Authenticate"], 'Bearer realm="kong",error="invalid_token"')
+  lu.assertFalse(self:log_contains("introspect succeeded"))
+end
+
+function TestHandler:test_jwks_audience_mismatch_rejected()
+  self.module_resty.openidc.bearer_jwt_verify = function(opts)
+    return {sub = "sub", aud = {"account"}, azp = "other-client"}, false
+  end
+  ngx.req.get_headers = function() return {Authorization = "Bearer xxx"} end
+
+  self.handler:access({introspection_endpoint = "x", bearer_only = "yes", use_jwks = "yes", realm = "kong", client_id = "agentmate", validate_audience = "yes"})
+  lu.assertEquals(ngx.status, ngx.HTTP_UNAUTHORIZED)
+  lu.assertFalse(self:log_contains("introspect succeeded"))
+end
+
+function TestHandler:test_introspect_audience_matches_aud()
+  self.module_resty.openidc.introspect = function(opts)
+    return {sub = "sub", aud = {"account", "agentmate"}, azp = "other-client"}, false
+  end
+  ngx.req.get_headers = function() return {Authorization = "Bearer xxx"} end
+
+  self.handler:access({introspection_endpoint = "x", bearer_only = "yes", client_id = "agentmate", validate_audience = "yes", disable_userinfo_header = "yes"})
+  lu.assertTrue(self:log_contains("introspect succeeded"))
+  lu.assertNotEquals(ngx.status, ngx.HTTP_UNAUTHORIZED)
+end
+
+function TestHandler:test_introspect_audience_matches_azp_and_allowed_auds()
+  self.module_resty.openidc.introspect = function(opts)
+    return {sub = "sub", aud = "account", azp = "agentmate-api"}, false
+  end
+  ngx.req.get_headers = function() return {Authorization = "Bearer xxx"} end
+
+  self.handler:access({introspection_endpoint = "x", bearer_only = "yes", client_id = "kong", bearer_jwt_auth_allowed_auds = {"agentmate-api"}, validate_audience = "yes", disable_userinfo_header = "yes"})
+  lu.assertTrue(self:log_contains("introspect succeeded"))
+  lu.assertNotEquals(ngx.status, ngx.HTTP_UNAUTHORIZED)
+end
+
+function TestHandler:test_authenticate_gets_absolute_redirect_uri()
+  local received_redirect_uri
+  self.module_resty.openidc.authenticate = function(opts)
+    received_redirect_uri = opts.redirect_uri
+    return {}, false
+  end
+  ngx.var.request_uri = "/some/path"
+  kong.request.get_forwarded_scheme = function() return "https" end
+  kong.request.get_forwarded_host = function() return "app.example" end
+  kong.request.get_forwarded_port = function() return 443 end
+
+  self.handler:access({})
+  lu.assertEquals(received_redirect_uri, "https://app.example/some/path/")
+end
+
 function TestHandler:test_introspect_bearer_token_and_scope_ok()
   self.module_resty.openidc.bearer_jwt_verify = function(opts)
     return {scope = "foo bar"}, false

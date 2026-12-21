@@ -146,6 +146,17 @@ function introspect(oidcConfig)
         return kong.response.error(ngx.HTTP_FORBIDDEN)
       end
     end
+    if oidcConfig.validate_audience then
+      -- reject tokens issued for other clients of the same realm
+      local allowed_auds = oidcConfig.bearer_jwt_auth_allowed_auds or oidcConfig.client_id
+      local claims = type(res) == "table" and res or {}
+      if not (utils.has_common_item(claims.aud, allowed_auds)
+          or utils.has_common_item(claims.azp, allowed_auds)) then
+        kong.log.err("Audience validation failed")
+        ngx.header["WWW-Authenticate"] = 'Bearer realm="' .. tostring(oidcConfig.realm) .. '",error="invalid_token"'
+        return kong.response.error(ngx.HTTP_UNAUTHORIZED)
+      end
+    end
     ngx.log(ngx.DEBUG, "OidcHandler introspect succeeded, requested path: " .. ngx.var.request_uri)
     return res
   end

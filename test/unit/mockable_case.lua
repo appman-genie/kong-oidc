@@ -40,6 +40,11 @@ function MockableCase:setUp()
         ngx.ctx.authenticated_credential = credential
       end
     },
+    request = {
+      get_forwarded_scheme = function() return "http" end,
+      get_forwarded_host = function() return "localhost" end,
+      get_forwarded_port = function() return 80 end
+    },
     service = {
       request = {
         clear_header = function(...) end,

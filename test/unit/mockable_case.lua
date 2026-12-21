@@ -13,7 +13,7 @@ function MockableCase:setUp()
     HTTP_INTERNAL_SERVER_ERROR = 500,
     ctx = {},
     header = {},
-    var = {request_uri = "/"},
+    var = {request_uri = "/", scheme = "https", http_host = "localhost"},
     req = {
       get_uri_args = function(...) end,
       set_header = function(...) end,
@@ -40,7 +40,11 @@ function MockableCase:setUp()
         ngx.ctx.authenticated_credential = credential
       end,
       get_credential = function() return ngx.ctx.authenticated_credential end,
-      get_consumer = function() return ngx.ctx.authenticated_consumer end
+      get_consumer = function() return ngx.ctx.authenticated_consumer end,
+      get_ip = function() return "203.0.113.1" end
+    },
+    ip = {
+      is_trusted = function(...) return false end
     },
     service = {
       request = {

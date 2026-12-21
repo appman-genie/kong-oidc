@@ -112,6 +112,14 @@ return {
             }
           },
           {
+            validate_audience = {
+              type = "string",
+              required = true,
+              default = "yes",
+              one_of = { "yes", "no" }
+            }
+          },
+          {
             response_type = {
               type = "string",
               required = true,
@@ -122,7 +130,7 @@ return {
             ssl_verify = {
               type = "string",
               required = true,
-              default = "no"
+              default = "yes"
             }
           },
           {

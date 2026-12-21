@@ -44,6 +44,32 @@ function M.get_redirect_uri(ngx)
   return tackle_slash(drop_query())
 end
 
+-- Left relative, lua-resty-openidc would take the host from the client's X-Forwarded-Host
+-- or Forwarded header. X-Forwarded-Proto and X-Forwarded-Host are only used here when the
+-- request comes from a proxy in Kong's trusted_ips, as kong.request.get_forwarded_host() does.
+function M.get_absolute_redirect_uri(redirect_uri, ngx)
+  if redirect_uri:sub(1, 1) ~= "/" then
+    return redirect_uri
+  end
+
+  local scheme, host
+  if kong.ip.is_trusted(kong.client.get_ip()) then
+    local headers = ngx.req.get_headers()
+    local function first(name)
+      local value = headers[name]
+      if type(value) == "table" then value = value[1] end
+      -- the first proxy in a comma-separated list is the one the browser talked to
+      return value and value:gsub("%s", ""):match("^[^,]+")
+    end
+    scheme = first("X-Forwarded-Proto")
+    host = first("X-Forwarded-Host")
+  end
+  scheme = scheme or ngx.var.scheme
+  host = host or ngx.var.http_host or ngx.var.host
+
+  return scheme .. "://" .. host .. redirect_uri
+end
+
 function M.get_options(config, ngx)
   return {
     authorization_params = config.authorization_params,
@@ -57,9 +83,10 @@ function M.get_options(config, ngx)
     timeout = config.timeout,
     bearer_only = config.bearer_only,
     realm = config.realm,
-    redirect_uri = config.redirect_uri or M.get_redirect_uri(ngx),
+    redirect_uri = M.get_absolute_redirect_uri(config.redirect_uri or M.get_redirect_uri(ngx), ngx),
     scope = config.scope,
     validate_scope = config.validate_scope,
+    validate_audience = config.validate_audience ~= "no",
     response_type = config.response_type,
     ssl_verify = config.ssl_verify,
     use_jwks = config.use_jwks,

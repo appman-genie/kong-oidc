@@ -194,6 +194,17 @@ function introspect(oidcConfig)
       end
       return nil
     end
+    -- the token must have been issued to, or for, this client: the realm may hold other clients
+    if oidcConfig.validate_audience then
+      local allowed_auds = oidcConfig.bearer_jwt_auth_allowed_auds or oidcConfig.client_id
+      if not (utils.has_common_item(res.aud, allowed_auds)
+          or utils.has_common_item(res.azp, allowed_auds)
+          or utils.has_common_item(res.client_id, allowed_auds)) then
+        kong.log.err("Audience validation failed")
+        ngx.header["WWW-Authenticate"] = 'Bearer realm="' .. oidcConfig.realm .. '",error="invalid_token"'
+        return kong.response.error(ngx.HTTP_UNAUTHORIZED)
+      end
+    end
     if oidcConfig.validate_scope == "yes" then
       local validScope = false
       if res.scope then

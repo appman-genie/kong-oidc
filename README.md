@@ -56,7 +56,7 @@ The plugin will try to retrieve the user's groups from a field in the token (def
 
 **kong-oidc** depends on the following package:
 
-- [`lua-resty-openidc`](https://github.com/zmartzone/lua-resty-openidc/)
+- [`lua-resty-openidc`](https://github.com/zmartzone/lua-resty-openidc/), pinned to `1.7.6-3`, the last release that requires lua-resty-session 3.x. Releases from 1.8.0 need lua-resty-session 4, whose API differs from the 3.x API this plugin uses (`ngx.var.session_secret`, `session.storage`).
 
 ## Installation
 
@@ -79,7 +79,8 @@ If you're using `luarocks` execute the following:
 | `config.client_secret`                      |                                            | true     | OIDC Client secret                                                                                                                                                                      |
 | `config.discovery`                          | <https://.well-known/openid-configuration> | false    | OIDC Discovery Endpoint (`/.well-known/openid-configuration`)                                                                                                                           |
 | `config.scope`                              | openid                                     | false    | OAuth2 Token scope. To use OIDC it has to contains the `openid` scope                                                                                                                   |
-| `config.ssl_verify`                         | false                                      | false    | Enable SSL verification to OIDC Provider                                                                                                                                                |
+| `config.validate_audience`                  | yes                                        | false    | With `config.introspection_endpoint` (and `config.use_jwks`), reject with 401 a token whose `aud`, `azp` or `client_id` is not in `config.bearer_jwt_auth_allowed_auds` (default `config.client_id`), so that tokens issued to other clients of the realm are not accepted |
+| `config.ssl_verify`                         | yes                                        | false    | Verify the TLS certificate of the OIDC Provider on discovery, JWKS, token, userinfo and introspection calls. The CA must be in Kong's `lua_ssl_trusted_certificate`. Set `no` only for local testing |
 | `config.session_secret`                     |                                            | false    | Additional parameter, which is used to encrypt the session cookie. Needs to be random                                                                                                   |
 | `config.introspection_endpoint`             |                                            | false    | Token introspection endpoint                                                                                                                                                            |
 | `config.timeout`                            |                                            | false    | OIDC endpoint calls timeout                                                                                                                                                             |
@@ -89,8 +90,8 @@ If you're using `luarocks` execute the following:
 | `config.logout_path`                        | /logout                                    | false    | Absolute path used to logout from the OIDC RP                                                                                                                                           |
 | `config.unauth_action`                      | auth                                       | false    | What action to take when unauthenticated <br> - `auth` to redirect to the login page and attempt (re)authenticatation,<br> - `deny` to stop with 401                                    |
 | `config.recovery_page_path`                 |                                            | false    | Path of a recovery page to redirect the user when error occurs (except 401). To not show any error, you can use '/' to redirect immediately home. The error will be logged server side. |
-| `config.ignore_auth_filters`                |                                            | false    | A comma-separated list of endpoints to bypass authentication for                                                                                                                        |
-| `config.redirect_uri`                       |                                            | false    | A relative or absolute URI the OP will redirect to after successful authentication                                                                                                      |
+| `config.ignore_auth_filters`                |                                            | false    | A comma-separated list of paths to bypass authentication for. A path matches itself and the paths below it: `/health` matches `/health` and `/health/live`, not `/healthz`, `/health;x` or `/api/health`. A filter starting with `^` is used as a Lua pattern; anchor it at both ends, for example `^/health$` |
+| `config.redirect_uri`                       |                                            | false    | A relative or absolute URI the OP will redirect to after successful authentication. Set an absolute URI in every environment. A relative or unset value is made absolute with the request's scheme and `Host`; `X-Forwarded-Proto` and `X-Forwarded-Host` are only used when the request comes from a proxy in Kong's `trusted_ips` |
 | `config.userinfo_header_name`               | `X-Userinfo`                               | false    | The name of the HTTP header to use when passing the UserInfo to the upstream server                                                                                                     |
 | `config.id_token_header_name`               | `X-ID-Token`                               | false    | The name of the HTTP header to use when passing the ID Token to the upstream server                                                                                                     |
 | `config.access_token_header_name`           | `X-Access-Token`                           | false    | The name of the HTTP header to use when passing the Access Token to the upstream server                                                                                                 |
@@ -101,7 +102,7 @@ If you're using `luarocks` execute the following:
 | `config.groups_claim`                       | groups                                     | false    | Name of the claim in the token to get groups from                                                                                                                                       |
 | `config.skip_already_auth_requests`         | no                                         | false    | Ignore requests where credentials have already been set by a higher priority plugin such as basic-auth                                                                                  |
 | `config.bearer_jwt_auth_enable`             | no                                         | false    | Authenticate based on JWT (ID) token provided in Authorization (Bearer) header. Checks iss, sub, aud, exp, iat (as in ID token). `config.discovery` must be defined to discover JWKS    |
-| `config.bearer_jwt_auth_allowed_auds`       |                                            | false    | List of JWT token `aud` values allowed when validating JWT token in Authorization header. If not provided, uses value from `config.client_id`                                           |
+| `config.bearer_jwt_auth_allowed_auds`       |                                            | false    | List of `aud` values allowed when validating a JWT in the Authorization header, and when validating introspection or `use_jwks` results (`config.validate_audience`). If not provided, uses value from `config.client_id` |
 | `config.bearer_jwt_auth_signing_algs`       | [ 'RS256' ]                                | false    | List of allowed signing algorithms for Authorization header JWT token validation. Must match to OIDC provider and `resty-openidc` supported algorithms                                  |
 | `config.header_names`                       |                                            | false    | List of custom upstream HTTP headers to be added based on claims. Must have same number of elements as `config.header_claims`. Example: `[ 'x-oidc-email', 'x-oidc-email-verified' ]`   |
 | `config.header_claims`                      |                                            | false    | List of claims to be used as source for custom upstream headers. Claims are sourced from Userinfo, ID Token, Bearer JWT, Introspection, depending on auth method.  Use only claims containing simple string values. Example: `[ 'email', 'email_verified'` |
@@ -148,7 +149,7 @@ Server: kong/0.11.0
         "client_id": "kong-oidc",
         "discovery": "https://<oidc_provider>/.well-known/openid-configuration",
         "scope": "openid",
-        "ssl_verify": "no",
+        "ssl_verify": "yes",
         "client_secret": "29d98bf7-168c-4874-b8e9-9ba5e7382fa0",
         "token_endpoint_auth_method": "client_secret_post"
     },
@@ -163,7 +164,11 @@ Server: kong/0.11.0
 
 For successfully authenticated request, the plugin will set upstream header `X-Credential-Identifier` to contain `sub` claim from user info, ID token or introspection result. Header `X-Anonymous-Consumer` is cleared.
 
-The plugin adds a additional `X-Userinfo`, `X-Access-Token` and `X-Id-Token` headers to the upstream request, which can be consumer by upstream server. All of them are base64 encoded:
+The plugin adds a additional `X-Userinfo`, `X-Access-Token` and `X-Id-Token` headers to the upstream request, which can be consumer by upstream server. All of them are base64 encoded.
+
+These headers hand the user's tokens and profile to every upstream behind the plugin, where any upstream that logs request headers stores reusable tokens and personal data. On routes whose upstream does not read them, set `config.disable_access_token_header`, `config.disable_id_token_header` and `config.disable_userinfo_header` to `yes`; use `config.header_names` and `config.header_claims` to pass only the claims an upstream needs, for example `sub`. `X-Credential-Identifier` is still set. On session requests `X-Resource-Owner` is only set together with `X-Userinfo`.
+
+Example upstream request:
 
 ```http
 GET / HTTP/1.1

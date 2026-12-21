@@ -112,9 +112,11 @@ end
 
 function TestHandler:test_introspection()
   self.headers["authorization"] = "Bearer xxx"
-  self.module_resty.openidc.introspect = function() return { sub = "sub", preferred_username = "ghost" }, false end
+  self.module_resty.openidc.introspect = function()
+    return { sub = "sub", preferred_username = "ghost", azp = "kong" }, false
+  end
   self:forge(DEFAULTS, CONSUMER)
-  self.handler:access({ introspection_endpoint = "x", userinfo_header_name = "X-Userinfo" })
+  self.handler:access({ introspection_endpoint = "x", client_id = "kong", userinfo_header_name = "X-Userinfo" })
   lu.assertEquals(self.headers, {
     ["authorization"] = "Bearer xxx", ["x-userinfo"] = "genuine", ["x-resource-owner"] = "sub",
     ["x-credential-identifier"] = "ghost"

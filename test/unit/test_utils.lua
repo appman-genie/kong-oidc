@@ -26,6 +26,10 @@ function TestUtils:testRedirectUriPath()
 end
 
 function TestUtils:testOptions()
+  _G.kong = {
+    client = { get_ip = function() return "10.0.0.1" end },
+    ip = { is_trusted = function() return false end }
+  }
   local opts = utils.get_options({
     client_id = 1,
     client_secret = 2,
@@ -45,7 +49,7 @@ function TestUtils:testOptions()
     disable_userinfo_header = "yes",
     disable_id_token_header = "yes",
     disable_access_token_header = "yes"
-  }, {var = {request_uri = "/path"},
+  }, {var = {request_uri = "/path", scheme = "https", http_host = "app.example"},
     req = {get_uri_args = function() return nil end}})
 
   lu.assertEquals(opts.client_id, 1)
@@ -56,7 +60,8 @@ function TestUtils:testOptions()
   lu.assertEquals(opts.ssl_verify, "no")
   lu.assertEquals(opts.token_endpoint_auth_method, "client_secret_post")
   lu.assertEquals(opts.introspection_endpoint_auth_method, "client_secret_basic")
-  lu.assertEquals(opts.redirect_uri, "/path/")
+  lu.assertEquals(opts.redirect_uri, "https://app.example/path/")
+  lu.assertEquals(opts.validate_audience, true)
   lu.assertEquals(opts.logout_path, "/logout")
   lu.assertEquals(opts.redirect_after_logout_uri, "/login")
   lu.assertEquals(opts.userinfo_header_name, "X-UI")
@@ -75,6 +80,47 @@ function TestUtils:testOptions()
 
   lu.assertItemsEquals(expectedFilters, opts.filters)
 
+end
+
+local function forwarded_request(trusted)
+  _G.kong = {
+    client = { get_ip = function() return "10.0.0.1" end },
+    ip = { is_trusted = function(ip) return trusted and ip == "10.0.0.1" end }
+  }
+  return {
+    var = { scheme = "http", http_host = "app.example:8000", host = "app.example" },
+    req = {
+      get_headers = function()
+        return { ["X-Forwarded-Proto"] = "https", ["X-Forwarded-Host"] = " attacker.example , proxy.example" }
+      end
+    }
+  }
+end
+
+function TestUtils:testAbsoluteRedirectUriIgnoresForwardedHeadersFromUntrustedClient()
+  local ngx = forwarded_request(false)
+  lu.assertEquals(utils.get_absolute_redirect_uri("/cb", ngx), "http://app.example:8000/cb")
+end
+
+function TestUtils:testAbsoluteRedirectUriUsesForwardedHeadersFromTrustedProxy()
+  local ngx = forwarded_request(true)
+  lu.assertEquals(utils.get_absolute_redirect_uri("/cb", ngx), "https://attacker.example/cb")
+end
+
+function TestUtils:testAbsoluteRedirectUriFallsBackToServerHost()
+  local ngx = forwarded_request(false)
+  ngx.var.http_host = nil
+  lu.assertEquals(utils.get_absolute_redirect_uri("/cb", ngx), "http://app.example/cb")
+end
+
+function TestUtils:testAbsoluteRedirectUriKeepsConfiguredAbsoluteUri()
+  local ngx = forwarded_request(true)
+  lu.assertEquals(utils.get_absolute_redirect_uri("https://app.example/cb", ngx), "https://app.example/cb")
+end
+
+function TestUtils:testOptionsValidateAudienceOptOut()
+  local opts = utils.get_options({ validate_audience = "no", redirect_uri = "https://app.example/cb" }, {})
+  lu.assertEquals(opts.validate_audience, false)
 end
 
 function TestUtils:testCommonItem()

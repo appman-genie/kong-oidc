@@ -1,29 +1,30 @@
-local BasePlugin = require "kong.plugins.base_plugin"
-local OidcHandler = BasePlugin:extend()
+local OidcHandler = {
+    VERSION = "1.3.0",
+    PRIORITY = 1000,
+}
 local utils = require("kong.plugins.oidc.utils")
 local filter = require("kong.plugins.oidc.filter")
 local session = require("kong.plugins.oidc.session")
 
-OidcHandler.PRIORITY = 1000
-
-
-function OidcHandler:new()
-  OidcHandler.super.new(self, "oidc")
-end
 
 function OidcHandler:access(config)
-  OidcHandler.super.access(self)
   local oidcConfig = utils.get_options(config, ngx)
 
   -- partial support for plugin chaining: allow skipping requests, where higher priority
   -- plugin has already set the credentials. The 'config.anomyous' approach to define
   -- "and/or" relationship between auth plugins is not utilized
-  if oidcConfig.skip_already_auth_requests and kong.client.get_credential() then
+  local already_auth = oidcConfig.skip_already_auth_requests and kong.client.get_credential()
+  local should_process = not already_auth and filter.shouldProcessRequest(oidcConfig)
+
+  -- must run before any return below: skipped and filtered requests are proxied too
+  utils.clearIdentityHeaders(oidcConfig, should_process)
+
+  if already_auth then
     ngx.log(ngx.DEBUG, "OidcHandler ignoring already auth request: " .. ngx.var.request_uri)
     return
   end
 
-  if filter.shouldProcessRequest(oidcConfig) then
+  if should_process then
     session.configure(config)
     handle(oidcConfig)
   else
@@ -65,6 +66,7 @@ function handle(oidcConfig)
   if response == nil then
     response = make_oidc(oidcConfig)
     if response then
+      utils.clearInboundAuthorization(oidcConfig)
       if response.user or response.id_token then
         -- is there any scenario where lua-resty-openidc would not provide id_token?
         utils.setCredentials(response.user or response.id_token)
@@ -93,6 +95,19 @@ function handle(oidcConfig)
   end
 end
 
+function delete_session_mapping(session, sid)
+  if session.storage:open(sid) then
+    session.storage:destroy(sid)
+    ngx.log(ngx.DEBUG, "delete_session_mapping: " .. sid)
+  end
+end
+
+function set_session_mapping(session, sid, status)
+  session.storage:save(sid, 0, status)
+
+  ngx.log(ngx.DEBUG, "set_session_mapping sid: " .. sid)
+end
+
 function make_oidc(oidcConfig)
   ngx.log(ngx.DEBUG, "OidcHandler calling authenticate, requested path: " .. ngx.var.request_uri)
   local unauth_action = oidcConfig.unauth_action
@@ -100,10 +115,57 @@ function make_oidc(oidcConfig)
     -- constant for resty.oidc library
     unauth_action = "deny"
   end
-  local res, err = require("resty.openidc").authenticate(oidcConfig, ngx.var.request_uri, unauth_action)
 
-  if err then
-    if err == 'unauthorized request' then
+  local current_path = kong.request.get_raw_path()
+  local session = require "resty.session".start()
+
+  ngx.log(ngx.DEBUG, "current_path: " .. current_path)
+
+  if current_path == "/back-channel-logout" then
+    local body = kong.request.get_body()
+
+    local jwt = require "resty.jwt":load_jwt(body.logout_token)
+
+    ngx.log(ngx.DEBUG, "logout-token: " .. jwt.payload.sid)
+
+    set_session_mapping(session, jwt.payload.sid, "logged_out")
+
+    return kong.response.exit(200, "Success")
+  end
+
+  if current_path == "/logout" then
+    if session.data.id_token then
+      if session.data.id_token.sid then
+        delete_session_mapping(session, session.data.id_token.sid)
+      end
+    end
+  end
+
+  local res, oidc_err = require("resty.openidc").authenticate(oidcConfig, ngx.var.request_uri, unauth_action, session)
+
+  if session.data.id_token then
+    local sid = session.data.id_token.sid
+    local status = session.storage:open(sid)
+
+    if status == "logged_out" then
+      return ngx.redirect("/logout")
+    end
+
+    if sid then
+      if session.data.authenticated then
+        ngx.log(ngx.DEBUG, "set-session-mapping: " .. sid)
+
+        set_session_mapping(session, sid, "logged_in")
+      else
+        ngx.log(ngx.DEBUG, "delete-session-mapping: " .. sid)
+
+        delete_session_mapping(session, sid)
+      end
+    end
+  end
+
+  if oidc_err then
+    if oidc_err == 'unauthorized request' then
       return kong.response.error(ngx.HTTP_UNAUTHORIZED)
     else
       if oidcConfig.recovery_page_path then
@@ -113,6 +175,7 @@ function make_oidc(oidcConfig)
       return kong.response.error(ngx.HTTP_INTERNAL_SERVER_ERROR)
     end
   end
+
   return res
 end
 

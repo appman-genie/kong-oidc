@@ -46,6 +46,8 @@ end
 
 function M.get_options(config, ngx)
   return {
+    authorization_params = config.authorization_params,
+    access_token_expires_leeway = config.refresh_access_token_before_expires,
     client_id = config.client_id,
     client_secret = config.client_secret,
     discovery = config.discovery,
@@ -65,7 +67,10 @@ function M.get_options(config, ngx)
     recovery_page_path = config.recovery_page_path,
     filters = parseFilters((config.filters or "") .. "," .. (config.ignore_auth_filters or "")),
     logout_path = config.logout_path,
+    revoke_tokens_on_logout = config.revoke_tokens_on_logout == "yes",
     redirect_after_logout_uri = config.redirect_after_logout_uri,
+    redirect_after_logout_with_id_token_hint = config.redirect_after_logout_with_id_token_hint == "yes",
+    post_logout_redirect_uri = config.post_logout_redirect_uri,
     unauth_action = config.unauth_action,
     userinfo_header_name = config.userinfo_header_name,
     id_token_header_name = config.id_token_header_name,
@@ -85,43 +90,109 @@ function M.get_options(config, ngx)
 end
 
 -- Function set_consumer is derived from the following kong auth plugins:
--- https://github.com/Kong/kong/blob/2.2.0/kong/plugins/ldap-auth/access.lua
--- https://github.com/Kong/kong/blob/2.2.0/kong/plugins/oauth2/access.lua
--- Copyright 2016-2020 Kong Inc. Licensed under the Apache License, Version 2.0
--- https://github.com/Kong/kong/blob/2.2.0/LICENSE
+-- https://github.com/Kong/kong/blob/3.0.0/kong/plugins/ldap-auth/access.lua
+-- https://github.com/Kong/kong/blob/3.0.0/kong/plugins/oauth2/access.lua
+-- Copyright 2016-2022 Kong Inc. Licensed under the Apache License, Version 2.0
+-- https://github.com/Kong/kong/blob/3.0.0/LICENSE
 local function set_consumer(consumer, credential)
   kong.client.authenticate(consumer, credential)
 
+  local set_header = kong.service.request.set_header
+  local clear_header = kong.service.request.clear_header
+
   if consumer and consumer.id then
-    kong.service.request.set_header(constants.HEADERS.CONSUMER_ID, consumer.id)
+    set_header(constants.HEADERS.CONSUMER_ID, consumer.id)
   else
-    kong.service.request.clear_header(constants.HEADERS.CONSUMER_ID)
+    clear_header(constants.HEADERS.CONSUMER_ID)
   end
 
   if consumer and consumer.custom_id then
-    kong.service.request.set_header(constants.HEADERS.CONSUMER_CUSTOM_ID, consumer.custom_id)
+    set_header(constants.HEADERS.CONSUMER_CUSTOM_ID, consumer.custom_id)
   else
-    kong.service.request.clear_header(constants.HEADERS.CONSUMER_CUSTOM_ID)
+    clear_header(constants.HEADERS.CONSUMER_CUSTOM_ID)
   end
 
   if consumer and consumer.username then
-    kong.service.request.set_header(constants.HEADERS.CONSUMER_USERNAME, consumer.username)
+    set_header(constants.HEADERS.CONSUMER_USERNAME, consumer.username)
   else
-    kong.service.request.clear_header(constants.HEADERS.CONSUMER_USERNAME)
+    clear_header(constants.HEADERS.CONSUMER_USERNAME)
   end
 
-  if credential and credential.sub then
-    kong.service.request.set_header(constants.HEADERS.CREDENTIAL_IDENTIFIER, credential.sub)
+  if credential and credential.username then
+    set_header(constants.HEADERS.CREDENTIAL_IDENTIFIER, credential.username)
   else
-    kong.service.request.clear_header(constants.HEADERS.CREDENTIAL_IDENTIFIER)
+    clear_header(constants.HEADERS.CREDENTIAL_IDENTIFIER)
   end
-
-  kong.service.request.clear_header(constants.HEADERS.CREDENTIAL_USERNAME)
 
   if credential then
-    kong.service.request.clear_header(constants.HEADERS.ANONYMOUS)
+    clear_header(constants.HEADERS.ANONYMOUS)
   else
-    kong.service.request.set_header(constants.HEADERS.ANONYMOUS, true)
+    set_header(constants.HEADERS.ANONYMOUS, true)
+  end
+end
+
+-- Headers describing the authenticated consumer, also set by the bundled Kong auth plugins
+local CONSUMER_HEADERS = {
+  constants.HEADERS.CONSUMER_ID,
+  constants.HEADERS.CONSUMER_CUSTOM_ID,
+  constants.HEADERS.CONSUMER_USERNAME,
+  constants.HEADERS.CREDENTIAL_IDENTIFIER,
+  constants.HEADERS.ANONYMOUS,
+}
+
+-- Cleared even when renamed or disabled in the config, as upstreams may still read them
+local DEFAULT_IDENTITY_HEADERS = { "X-Userinfo", "X-Access-Token", "X-ID-Token", "X-Resource-Owner", "X-Credential-Username" }
+
+-- Kong proxies header names with underscores, and many upstreams read X_Userinfo as X-Userinfo
+local function normalize_header_name(name)
+  return (string.lower(name):gsub("_", "-"))
+end
+
+local function sets_authorization(oidcConfig)
+  return not oidcConfig.disable_access_token_header
+    and string.lower(oidcConfig.access_token_header_name or "") == "authorization"
+end
+
+-- Remove the identity headers sent by the client, so that upstreams only receive those set by Kong.
+-- will_authenticate: this plugin is about to authenticate the request and needs its Authorization header
+function M.clearIdentityHeaders(oidcConfig, will_authenticate)
+  local identity_headers = {}
+  local function add(name)
+    if name then
+      identity_headers[normalize_header_name(name)] = true
+    end
+  end
+
+  for _, name in ipairs(DEFAULT_IDENTITY_HEADERS) do add(name) end
+  for _, name in ipairs(CONSUMER_HEADERS) do add(name) end
+  for _, name in ipairs(oidcConfig.header_names) do add(name) end
+  add(oidcConfig.userinfo_header_name)
+  add(oidcConfig.id_token_header_name)
+  add(oidcConfig.access_token_header_name)
+
+  local keep = {}
+  if will_authenticate or not sets_authorization(oidcConfig) then
+    keep["authorization"] = true
+  end
+  if kong.client.get_credential() or kong.client.get_consumer() then
+    -- an earlier auth plugin has already replaced the client's values with its own
+    for _, name in ipairs(CONSUMER_HEADERS) do
+      keep[string.lower(name)] = true
+    end
+  end
+
+  -- 0: no limit, otherwise headers after the first 100 would be missed
+  for name in pairs(ngx.req.get_headers(0, true)) do
+    if identity_headers[normalize_header_name(name)] and not keep[string.lower(name)] then
+      kong.service.request.clear_header(name)
+    end
+  end
+end
+
+-- With a session, the client's Authorization header has not been verified
+function M.clearInboundAuthorization(oidcConfig)
+  if sets_authorization(oidcConfig) then
+    kong.service.request.clear_header("Authorization")
   end
 end
 

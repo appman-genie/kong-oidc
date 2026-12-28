@@ -183,7 +183,11 @@ function make_oidc(oidcConfig)
     if unauth_action == "deny" then
       return kong.response.error(ngx.HTTP_UNAUTHORIZED)
     end
-    return ngx.redirect(oidcConfig.logout_path or "/logout")
+    -- Ask for the same page again without a session: that leads to the login page. Not through the logout path:
+    -- with redirect_after_logout_uri that ends on the provider's "you are logged out" page.
+    -- One slash in front, so that "//host" stays a path of ours.
+    session:destroy()
+    return ngx.redirect((ngx.var.request_uri:gsub("^[/\\]*", "/", 1)))
   end
 
   return res

@@ -9,11 +9,15 @@ function TestHandler:setUp()
   ngx.redirect = function(to) self.redirected = to end
   ngx.encode_base64 = function() return "user" end
   ngx.var.uri = "/"
+  ngx.var.request_uri = "/prospects?page=2"
+  self.destroyed = false
   self.headers = {}
   kong.service.request.set_header = function(name, value) self.headers[name:lower()] = value end
   ngx.req.set_header = kong.service.request.set_header
   kong.request = { get_raw_path = function() return "/" end }
-  package.loaded["resty.session"] = { start = function() return { data = {} } end }
+  package.loaded["resty.session"] = { start = function()
+    return { data = {}, destroy = function() self.destroyed = true end }
+  end }
 
   self.answer = { id_token = { sub = "sub" }, access_token = "TOKEN" }
   package.loaded["resty.openidc"] = nil
@@ -43,15 +47,19 @@ function TestHandler:test_api_answers_401_and_nothing_goes_upstream()
   lu.assertEquals(self.headers, {})
 end
 
-function TestHandler:test_page_goes_to_logout()
+function TestHandler:test_page_is_asked_again_without_the_session()
   self:access({ unauth_action = "auth" })
-  lu.assertEquals(self.redirected, "/logout")
+  lu.assertTrue(self.destroyed)
+  lu.assertEquals(self.redirected, "/prospects?page=2")
   lu.assertEquals(self.headers, {})
 end
 
-function TestHandler:test_page_goes_to_the_logout_path_of_the_plugin()
-  self:access({ unauth_action = "auth", logout_path = "/api/workflow/logout" })
-  lu.assertEquals(self.redirected, "/api/workflow/logout")
+function TestHandler:test_page_of_another_host_is_not_a_place_to_go()
+  for _, uri in ipairs({ "//evil.example/x", "/\\evil.example/x", "///evil.example/x" }) do
+    ngx.var.request_uri = uri
+    self:access({ unauth_action = "auth" })
+    lu.assertEquals(self.redirected, "/evil.example/x")
+  end
 end
 
 function TestHandler:test_session_with_a_user_goes_on()
@@ -59,6 +67,7 @@ function TestHandler:test_session_with_a_user_goes_on()
   self:access({ unauth_action = "auth" })
   lu.assertNil(ngx.status)
   lu.assertNil(self.redirected)
+  lu.assertFalse(self.destroyed)
   lu.assertEquals(self.headers["x-userinfo"], "user")
 end
 

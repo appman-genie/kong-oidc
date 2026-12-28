@@ -176,6 +176,16 @@ function make_oidc(oidcConfig)
     end
   end
 
+  -- The user is read once, at login. When that failed (another login of the same user had already
+  -- ended this one), the session never learns who it is: end it, do not proxy it without a user.
+  if res and not res.user and not oidcConfig.disable_userinfo_header then
+    ngx.log(ngx.WARN, "session without a user")
+    if unauth_action == "deny" then
+      return kong.response.error(ngx.HTTP_UNAUTHORIZED)
+    end
+    return ngx.redirect(oidcConfig.logout_path or "/logout")
+  end
+
   return res
 end
 

@@ -143,6 +143,24 @@ function make_oidc(oidcConfig)
 
   local res, oidc_err = require("resty.openidc").authenticate(oidcConfig, ngx.var.request_uri, unauth_action, session)
 
+  -- The user is read once, at login. When that failed (another login of the same user had already
+  -- ended this one), the session never learns who it is: end it, do not proxy it without a user.
+  -- Before the look at "logged_out" below: the provider has said that of this session too.
+  if res and not res.user and not oidcConfig.disable_userinfo_header then
+    ngx.log(ngx.WARN, "session without a user")
+    if unauth_action == "deny" then
+      return kong.response.error(ngx.HTTP_UNAUTHORIZED)
+    end
+    if session.data.id_token and session.data.id_token.sid then
+      delete_session_mapping(session, session.data.id_token.sid)
+    end
+    -- Ask for the same page again without a session: that leads to the login page. Not through the logout path:
+    -- with redirect_after_logout_uri that ends on the provider's "you are logged out" page.
+    -- One slash in front, so that "//host" stays a path of ours.
+    session:destroy()
+    return ngx.redirect((ngx.var.request_uri:gsub("^[/\\]*", "/", 1)))
+  end
+
   if session.data.id_token then
     local sid = session.data.id_token.sid
     local status = session.storage:open(sid)
@@ -174,20 +192,6 @@ function make_oidc(oidcConfig)
       end
       return kong.response.error(ngx.HTTP_INTERNAL_SERVER_ERROR)
     end
-  end
-
-  -- The user is read once, at login. When that failed (another login of the same user had already
-  -- ended this one), the session never learns who it is: end it, do not proxy it without a user.
-  if res and not res.user and not oidcConfig.disable_userinfo_header then
-    ngx.log(ngx.WARN, "session without a user")
-    if unauth_action == "deny" then
-      return kong.response.error(ngx.HTTP_UNAUTHORIZED)
-    end
-    -- Ask for the same page again without a session: that leads to the login page. Not through the logout path:
-    -- with redirect_after_logout_uri that ends on the provider's "you are logged out" page.
-    -- One slash in front, so that "//host" stays a path of ours.
-    session:destroy()
-    return ngx.redirect((ngx.var.request_uri:gsub("^[/\\]*", "/", 1)))
   end
 
   return res

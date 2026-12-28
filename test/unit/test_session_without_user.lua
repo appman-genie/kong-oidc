@@ -11,12 +11,19 @@ function TestHandler:setUp()
   ngx.var.uri = "/"
   ngx.var.request_uri = "/prospects?page=2"
   self.destroyed = false
+  self.data = {}
+  self.told = {} -- sid -> what the provider said of it
+  self.storage = {
+    open = function(_, sid) return self.told[sid] end,
+    save = function(_, sid, _, status) self.told[sid] = status end,
+    destroy = function(_, sid) self.told[sid] = nil end,
+  }
   self.headers = {}
   kong.service.request.set_header = function(name, value) self.headers[name:lower()] = value end
   ngx.req.set_header = kong.service.request.set_header
   kong.request = { get_raw_path = function() return "/" end }
   package.loaded["resty.session"] = { start = function()
-    return { data = {}, destroy = function() self.destroyed = true end }
+    return { data = self.data, storage = self.storage, destroy = function() self.destroyed = true end }
   end }
 
   self.answer = { id_token = { sub = "sub" }, access_token = "TOKEN" }
@@ -52,6 +59,24 @@ function TestHandler:test_page_is_asked_again_without_the_session()
   lu.assertTrue(self.destroyed)
   lu.assertEquals(self.redirected, "/prospects?page=2")
   lu.assertEquals(self.headers, {})
+end
+
+function TestHandler:test_page_is_asked_again_also_when_the_provider_has_ended_the_session()
+  self.data = { id_token = { sid = "sid" }, authenticated = true }
+  self.told = { sid = "logged_out" }
+  self:access({ unauth_action = "auth" })
+  lu.assertTrue(self.destroyed)
+  lu.assertEquals(self.redirected, "/prospects?page=2")
+  lu.assertNil(self.told.sid)
+end
+
+function TestHandler:test_session_with_a_user_that_the_provider_ended_goes_to_logout()
+  self.answer.user = { sub = "sub" }
+  self.data = { id_token = { sid = "sid" }, authenticated = true }
+  self.told = { sid = "logged_out" }
+  self:access({ unauth_action = "auth" })
+  lu.assertEquals(self.redirected, "/logout")
+  lu.assertFalse(self.destroyed)
 end
 
 function TestHandler:test_page_of_another_host_is_not_a_place_to_go()
